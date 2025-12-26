@@ -3,7 +3,7 @@ from typing import Dict, List
 from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text
+from sqlalchemy import select, text, delete
 from sqlalchemy.orm import Session
 
 from passlib.hash import pbkdf2_sha256
@@ -138,6 +138,13 @@ def create_app() -> FastAPI:
     def list_players_public(db: Session = Depends(get_db)):
         players = db.execute(select(Player)).scalars().all()
         return [serialize_player(p) for p in players]
+    
+    @app.get("/players/live")
+    def live_players(db: Session = Depends(get_db)):
+        players = db.execute(
+            select(Player).where(Player.status.in_([PlayerStatus.AVAILABLE, PlayerStatus.UNSOLD])).order_by(Player.category, Player.id)
+        ).scalars().all()
+        return [serialize_player(p) for p in players]
 
     @app.get("/players/public")
     def list_players_public(db: Session = Depends(get_db)):
@@ -208,6 +215,53 @@ def create_app() -> FastAPI:
         db.delete(player)
         db.commit()
         return {"status": "deleted"}
+
+    @app.post("/admin/reset")
+    def reset_all(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        db.execute(delete(Bid))
+        db.execute(delete(Purchase))
+        db.execute(delete(AuctionState))
+        db.execute(delete(AuctionSettings))
+        db.execute(delete(Player))
+        db.execute(delete(Team).where(Team.is_admin == False))  # noqa: E712
+        db.commit()
+        return {"status": "reset"}
+
+    @app.post("/admin/import_players")
+    def import_players(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        items = payload.get("players", [])
+        created = []
+        for item in items:
+            p = Player(
+                name=item["name"],
+                category=PlayerCategory(item["category"]),
+                base_price=item["base_price"],
+                status=PlayerStatus.AVAILABLE,
+            )
+            db.add(p)
+            created.append(p)
+        db.commit()
+        return {"created": len(created)}
+
+    @app.post("/admin/teams")
+    def create_or_update_team(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        team_id = payload.get("id")
+        name = payload["name"]
+        password = payload["password"]
+        purse_total = payload.get("purse_total", 120000)
+        if team_id:
+            team = db.get(Team, team_id)
+            if not team:
+                raise HTTPException(status_code=404, detail="Team not found")
+            team.name = name
+            team.purse_total = purse_total
+            if password:
+                team.password_hash = pbkdf2_sha256.hash(password)
+        else:
+            team = Team(name=name, purse_total=purse_total, password_hash=pbkdf2_sha256.hash(password), is_admin=False)
+            db.add(team)
+        db.commit()
+        return {"id": team.id, "name": team.name}
 
     @app.post("/auction/admin/start_player")
     def start_player(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
@@ -419,16 +473,22 @@ def serialize_state(state: AuctionState, session: Session | None = None):
     if not state:
         return {}
     player_info = None
+    leader_name = None
     if session and state.current_player_id:
         player = session.get(Player, state.current_player_id)
         if player:
             player_info = serialize_player(player)
+    if session and state.current_leader_team_id:
+        leader = session.get(Team, state.current_leader_team_id)
+        if leader:
+            leader_name = leader.name
     return {
         "status": state.status.value if state.status else None,
         "current_player_id": state.current_player_id,
         "current_category": state.current_category.value if state.current_category else None,
         "current_price": state.current_price,
         "current_leader_team_id": state.current_leader_team_id,
+        "current_leader_team_name": leader_name,
         "current_round": state.current_round,
         "updated_at": state.updated_at.isoformat() if state.updated_at else None,
         "current_player": player_info,

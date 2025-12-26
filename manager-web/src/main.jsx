@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { apiFetch, connectSocket } from "./api";
 
 function App() {
+  const accent = "#f97316"; // orange accent
   const [token, setToken] = useState(localStorage.getItem("token") || "");
   const [team, setTeam] = useState(
     localStorage.getItem("team") ? JSON.parse(localStorage.getItem("team")) : null
@@ -10,6 +11,7 @@ function App() {
   const [auctionState, setAuctionState] = useState({});
   const [myTeamState, setMyTeamState] = useState(null);
   const [playersMap, setPlayersMap] = useState({});
+  const [livePlayers, setLivePlayers] = useState([]);
   const [bids, setBids] = useState([]);
   const [wsStatus, setWsStatus] = useState("disconnected");
   const [bidInput, setBidInput] = useState("");
@@ -23,12 +25,14 @@ function App() {
     fetchMyTeam();
     fetchAuctionState();
     fetchPlayers();
+    fetchLivePlayers();
     fetchBids();
     const ws = connectSocket((msg) => {
       if (msg.event === "AUCTION_STATE_UPDATED" || msg.event === "BID_PLACED" || msg.event === "PLAYER_SOLD" || msg.event === "PLAYER_UNSOLD") {
         setAuctionState(msg.data);
         fetchMyTeam();
         fetchBids();
+        fetchLivePlayers();
       }
     });
     setWsStatus("connected");
@@ -61,6 +65,15 @@ function App() {
       const map = {};
       data.forEach((p) => (map[p.id] = p));
       setPlayersMap(map);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  async function fetchLivePlayers() {
+    try {
+      const data = await apiFetch("/players/live");
+      setLivePlayers(data);
     } catch (e) {
       console.error(e);
     }
@@ -130,19 +143,21 @@ function App() {
 
   if (!authed) {
     return (
-      <div style={{ fontFamily: "sans-serif", maxWidth: 400, margin: "40px auto" }}>
-        <h2>Team Login</h2>
-        <form onSubmit={handleLogin}>
-          <div style={{ marginBottom: 10 }}>
-            <label>Name</label>
-            <input name="name" style={{ width: "100%" }} />
-          </div>
-          <div style={{ marginBottom: 10 }}>
-            <label>Password</label>
-            <input type="password" name="password" style={{ width: "100%" }} />
-          </div>
-          <button type="submit">Login</button>
-          {loginError && <div style={{ color: "red", marginTop: 8 }}>{loginError}</div>}
+      <div style={{ fontFamily: "Inter, sans-serif", maxWidth: 420, margin: "40px auto", padding: 16, border: "1px solid #eee", borderRadius: 8 }}>
+        <h2 style={{ color: accent, marginBottom: 12 }}>Team Login</h2>
+        <form onSubmit={handleLogin} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <label>
+            <div style={{ fontSize: 12, color: "#444" }}>Name</div>
+            <input name="name" style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc" }} />
+          </label>
+          <label>
+            <div style={{ fontSize: 12, color: "#444" }}>Password</div>
+            <input type="password" name="password" style={{ width: "100%", padding: 8, borderRadius: 4, border: "1px solid #ccc" }} />
+          </label>
+          <button type="submit" style={{ background: accent, color: "#fff", padding: "10px 14px", border: "none", borderRadius: 6, cursor: "pointer" }}>
+            Login
+          </button>
+          {loginError && <div style={{ color: "red", marginTop: 4 }}>{loginError}</div>}
         </form>
       </div>
     );
@@ -157,10 +172,10 @@ function App() {
     : {};
 
   return (
-    <div style={{ fontFamily: "sans-serif", padding: 16 }}>
+    <div style={{ fontFamily: "Inter, sans-serif", padding: 16, background: "#f8fafc", minHeight: "100vh" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div>
-          <strong>Team Console</strong> — WS: {wsStatus}
+          <strong style={{ color: accent }}>Team Console</strong> — WS: {wsStatus}
         </div>
         <div>
           {team?.name} <button onClick={logout}>Logout</button>
@@ -168,8 +183,8 @@ function App() {
       </div>
       <div style={{ display: "flex", gap: 16, marginTop: 16 }}>
         <div style={{ flex: 2 }}>
-          <h3>Live Auction</h3>
-          <div style={{ border: "1px solid #ccc", padding: 12 }}>
+          <h3 style={{ color: accent }}>Live Auction</h3>
+          <div style={{ border: `2px solid ${accent}`, padding: 12, borderRadius: 8, background: "#fffaf5" }}>
             <div>Player: {currentPlayer?.name || "-"}</div>
             <div>
               Category: {currentPlayer?.category || "-"} | Base: {currentPlayer?.base_price || "-"}
@@ -206,7 +221,7 @@ function App() {
           </div>
 
           <h4 style={{ marginTop: 12 }}>Recent Bids</h4>
-          <ul>
+          <ul style={{ border: "1px solid #eee", borderRadius: 6, padding: 10, background: "#fff" }}>
             {bids.map((b) => (
               <li key={b.id}>
                 {b.team_name || b.team_id} bid {b.amount} on {b.player_name || b.player_id}
@@ -217,8 +232,8 @@ function App() {
         </div>
 
         <div style={{ flex: 1 }}>
-          <h3>My Team</h3>
-          <div style={{ border: "1px solid #ccc", padding: 12 }}>
+          <h3 style={{ color: accent }}>My Team</h3>
+          <div style={{ border: "1px solid #ccc", padding: 12, borderRadius: 8, background: "#fff" }}>
             <div>Purse: {myTeamState?.purse_remaining ?? "-"} / {myTeamState?.purse_total ?? "-"}</div>
             <div>
               Counts A/B/C: {myTeamState?.counts?.A || 0} / {myTeamState?.counts?.B || 0} /{" "}
@@ -227,8 +242,17 @@ function App() {
             <div>Remaining quota A/B/C: {remainingQuota.A} / {remainingQuota.B} / {remainingQuota.C}</div>
             <div style={{ color: "red", marginTop: 6 }}>{deriveWarning(myTeamState)}</div>
           </div>
+          <h4 style={{ marginTop: 12 }}>Live Player List</h4>
+          <ul style={{ maxHeight: 200, overflowY: "auto", border: "1px solid #eee", padding: 8, borderRadius: 6, background: "#fff" }}>
+            {livePlayers.map((p) => (
+              <li key={p.id}>
+                #{p.id} {p.name} ({p.category}) — Base {p.base_price}
+              </li>
+            ))}
+            {livePlayers.length === 0 && <li>None</li>}
+          </ul>
           <h4 style={{ marginTop: 12 }}>Squad</h4>
-          <ul style={{ maxHeight: 300, overflowY: "auto" }}>
+          <ul style={{ maxHeight: 300, overflowY: "auto", border: "1px solid #eee", padding: 8, borderRadius: 6, background: "#fff" }}>
             {myTeamState?.squad?.length
               ? myTeamState.squad.map((p) => (
                   <li key={p.id}>

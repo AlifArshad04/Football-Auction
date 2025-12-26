@@ -5,6 +5,7 @@ import { apiFetch, connectSocket } from "./api";
 const tabs = ["Dashboard", "Players", "Rounds"];
 
 function App() {
+  const accent = "#f97316"; // orange
   const [tab, setTab] = useState("Dashboard");
   const [token, setToken] = useState(localStorage.getItem("token") || "");
   const [user, setUser] = useState(
@@ -109,16 +110,27 @@ function App() {
   return (
     <div style={{ fontFamily: "sans-serif", padding: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <div>
-          <strong>Admin Console</strong> — WS: {wsStatus}
-        </div>
+        <div style={{ fontWeight: "bold", color: accent }}>Admin Console — WS: {wsStatus}</div>
         <div>
           {user?.name} <button onClick={logout}>Logout</button>
         </div>
       </div>
       <div style={{ marginTop: 12 }}>
         {tabs.map((t) => (
-          <button key={t} onClick={() => setTab(t)} style={{ marginRight: 8, fontWeight: tab === t ? "bold" : "normal" }}>
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            style={{
+              marginRight: 8,
+              fontWeight: tab === t ? "bold" : "normal",
+              background: tab === t ? accent : "#eee",
+              color: tab === t ? "#fff" : "#000",
+              border: "none",
+              padding: "6px 10px",
+              borderRadius: 4,
+              cursor: "pointer",
+            }}
+          >
             {t}
           </button>
         ))}
@@ -130,6 +142,7 @@ function App() {
             auctionState={auctionState}
             players={players}
             teamsSummary={teamsSummary}
+            accent={accent}
             onRefresh={() => {
               fetchPlayers();
               fetchTeamsSummary();
@@ -144,7 +157,7 @@ function App() {
   );
 }
 
-function Dashboard({ token, auctionState, players, teamsSummary, onRefresh }) {
+function Dashboard({ token, auctionState, players, teamsSummary, accent, onRefresh }) {
   const [playerIdInput, setPlayerIdInput] = useState("");
   const [message, setMessage] = useState("");
 
@@ -166,13 +179,18 @@ function Dashboard({ token, auctionState, players, teamsSummary, onRefresh }) {
   return (
     <div>
       <h3>Live Auction</h3>
-      <div style={{ border: "1px solid #ccc", padding: 12, marginBottom: 12 }}>
-        <div>Status: {auctionState.status || "IDLE"}</div>
-        <div>
-          Player: {currentPlayer?.name || "-"} ({auctionState.current_category || "-"}) — Base/Current:{" "}
-          {auctionState.current_price ?? "-"}
+      <div style={{ border: `2px solid ${accent}`, padding: 12, marginBottom: 12, borderRadius: 6, background: "#fffaf5" }}>
+        <div style={{ fontWeight: "bold" }}>
+          Status: {auctionState.status || "IDLE"}{" "}
+          {auctionState.last_event ? <span style={{ color: accent }}>({auctionState.last_event})</span> : null}
         </div>
-        <div>Leader Team: {auctionState.current_leader_team_id || "-"}</div>
+        <div style={{ fontSize: 18, fontWeight: "bold", marginTop: 6 }}>
+          Player: {currentPlayer?.name || "-"} ({auctionState.current_category || "-"})
+        </div>
+        <div>Base: {currentPlayer?.base_price ?? "-"} | Current: {auctionState.current_price ?? "-"}</div>
+        <div>
+          Leader Team: {auctionState.current_leader_team_name || auctionState.current_leader_team_id || "-"}
+        </div>
       </div>
       <div style={{ marginBottom: 8 }}>
         <input
@@ -236,6 +254,8 @@ function Dashboard({ token, auctionState, players, teamsSummary, onRefresh }) {
           ))}
         </tbody>
       </table>
+      <h3 style={{ marginTop: 16 }}>Admin Tools</h3>
+      <AdminTools token={token} />
     </div>
   );
 }
@@ -364,7 +384,91 @@ function Rounds({ players }) {
   );
 }
 
-const th = { borderBottom: "1px solid #ccc", textAlign: "left", padding: 6 };
+function AdminTools({ token }) {
+  const [importText, setImportText] = useState("");
+  const [teamName, setTeamName] = useState("");
+  const [teamPassword, setTeamPassword] = useState("");
+  const [result, setResult] = useState("");
+
+  async function resetAll() {
+    try {
+      await apiFetch("/admin/reset", { method: "POST", token });
+      setResult("Reset complete");
+    } catch (e) {
+      setResult(e.message);
+    }
+  }
+
+  async function importPlayers() {
+    try {
+      const lines = importText.split("\n").filter(Boolean);
+      const players = lines.map((line) => {
+        const [name, category, base_price] = line.split(",").map((s) => s.trim());
+        return { name, category, base_price: Number(base_price) };
+      });
+      const res = await apiFetch("/admin/import_players", { method: "POST", body: { players }, token });
+      setResult(`Imported ${res.created} players`);
+    } catch (e) {
+      setResult(e.message);
+    }
+  }
+
+  async function saveTeam() {
+    try {
+      await apiFetch("/admin/teams", {
+        method: "POST",
+        body: { name: teamName, password: teamPassword },
+        token,
+      });
+      setResult("Team saved");
+    } catch (e) {
+      setResult(e.message);
+    }
+  }
+
+  return (
+    <div style={{ border: "1px solid #ccc", padding: 12, borderRadius: 4 }}>
+      <div style={{ display: "flex", gap: 12 }}>
+        <div style={{ flex: 1 }}>
+          <h4>Reset Auction</h4>
+          <button onClick={resetAll}>Reset (delete bids, teams, players)</button>
+        </div>
+        <div style={{ flex: 1 }}>
+          <h4>Import Players</h4>
+          <textarea
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            rows={6}
+            style={{ width: "100%" }}
+            placeholder="name,category,base_price"
+          />
+          <button onClick={importPlayers} style={{ marginTop: 6 }}>
+            Import CSV lines
+          </button>
+        </div>
+        <div style={{ flex: 1 }}>
+          <h4>Manage Team</h4>
+          <input
+            placeholder="Team name"
+            value={teamName}
+            onChange={(e) => setTeamName(e.target.value)}
+            style={{ width: "100%", marginBottom: 6 }}
+          />
+          <input
+            placeholder="Password"
+            value={teamPassword}
+            onChange={(e) => setTeamPassword(e.target.value)}
+            style={{ width: "100%", marginBottom: 6 }}
+          />
+          <button onClick={saveTeam}>Save Team</button>
+        </div>
+      </div>
+      {result && <div style={{ marginTop: 8, color: "#f97316" }}>{result}</div>}
+    </div>
+  );
+}
+
+const th = { borderBottom: "1px solid #ccc", textAlign: "left", padding: 6, background: "#fff3e6" };
 const td = { borderBottom: "1px solid #eee", padding: 6 };
 
 function deriveWarning(team) {
