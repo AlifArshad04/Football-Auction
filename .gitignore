@@ -1,0 +1,25 @@
+# Python / backend
+__pycache__/
+*.pyc
+.venv/
+backend/.env
+backend/.env.*
+
+# Node / frontends
+node_modules/
+admin-web/node_modules/
+manager-web/node_modules/
+*.log
+admin-web/dist/
+manager-web/dist/
+admin-web/.env
+manager-web/.env
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+
+# Docker / misc
+db_data/
+*.sqlite

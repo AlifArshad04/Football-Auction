@@ -1,0 +1,61 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgres:15
+    container_name: auction-db
+    environment:
+      POSTGRES_DB: auction
+      POSTGRES_USER: auction
+      POSTGRES_PASSWORD: auctionpassword
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    networks:
+      - auction-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: auction-backend
+    env_file:
+      - backend/.env.example
+    ports:
+      - "8000:8000"
+    depends_on:
+      - db
+    networks:
+      - auction-net
+
+  admin-web:
+    build:
+      context: .
+      dockerfile: admin-web/Dockerfile
+    container_name: auction-admin-web
+    ports:
+      - "3001:3001"
+    depends_on:
+      - backend
+    networks:
+      - auction-net
+
+  manager-web:
+    build:
+      context: .
+      dockerfile: manager-web/Dockerfile
+    container_name: auction-manager-web
+    ports:
+      - "3002:3002"
+    depends_on:
+      - backend
+    networks:
+      - auction-net
+
+volumes:
+  db_data:
+
+networks:
+  auction-net:
+    driver: bridge
