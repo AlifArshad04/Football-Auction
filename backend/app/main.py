@@ -6,6 +6,8 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from passlib.hash import pbkdf2_sha256
+
 from .auth import create_token, get_current_team, get_db, require_admin
 from .config import get_settings
 from .database import SessionLocal, session_scope
@@ -62,9 +64,7 @@ def create_app() -> FastAPI:
         if not team:
             raise HTTPException(status_code=401, detail="Invalid credentials")
         # Passwords are hashed; for brevity using passlib verify in plain compare
-        from passlib.hash import bcrypt
-
-        if not bcrypt.verify(password, team.password_hash):
+        if not pbkdf2_sha256.verify(password, team.password_hash):
             raise HTTPException(status_code=401, detail="Invalid credentials")
         token = create_token(team)
         return {"token": token, "team": {"id": team.id, "name": team.name, "is_admin": team.is_admin}}

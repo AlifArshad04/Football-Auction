@@ -1,4 +1,14 @@
-const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8000";
+function inferApiBase() {
+  if (import.meta.env.VITE_API_BASE) return import.meta.env.VITE_API_BASE;
+  if (typeof window !== "undefined") {
+    const { protocol, hostname } = window.location;
+    const scheme = protocol.startsWith("https") ? "https" : "http";
+    return `${scheme}://${hostname}:8000`;
+  }
+  return "http://localhost:8000";
+}
+
+const API_BASE = inferApiBase();
 
 export async function apiFetch(path, { method = "GET", body, token } = {}) {
   const res = await fetch(`${API_BASE}${path}`, {

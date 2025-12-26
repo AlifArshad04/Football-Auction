@@ -3,7 +3,7 @@ Seed the database with initial data: admin, teams, players, rules, and state.
 """
 from datetime import datetime
 
-from passlib.hash import bcrypt
+from passlib.hash import pbkdf2_sha256
 from sqlalchemy import select
 
 from .config import get_settings
@@ -24,7 +24,7 @@ def ensure_team(session, name: str, password: str, is_admin: bool = False):
     exists = session.execute(select(Team).where(Team.name == name)).scalar_one_or_none()
     if exists:
         return exists
-    team = Team(name=name, password_hash=bcrypt.hash(password), purse_total=120000, is_admin=is_admin)
+    team = Team(name=name, password_hash=pbkdf2_sha256.hash(password), purse_total=120000, is_admin=is_admin)
     session.add(team)
     return team
 
