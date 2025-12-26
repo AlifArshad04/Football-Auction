@@ -23,10 +23,12 @@ function App() {
     fetchMyTeam();
     fetchAuctionState();
     fetchPlayers();
+    fetchBids();
     const ws = connectSocket((msg) => {
       if (msg.event === "AUCTION_STATE_UPDATED" || msg.event === "BID_PLACED" || msg.event === "PLAYER_SOLD" || msg.event === "PLAYER_UNSOLD") {
         setAuctionState(msg.data);
         fetchMyTeam();
+        fetchBids();
       }
     });
     setWsStatus("connected");
@@ -59,6 +61,15 @@ function App() {
       const map = {};
       data.forEach((p) => (map[p.id] = p));
       setPlayersMap(map);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  async function fetchBids() {
+    try {
+      const data = await apiFetch("/auction/bids/recent");
+      setBids(data);
     } catch (e) {
       console.error(e);
     }
@@ -167,7 +178,10 @@ function App() {
               Current Price: {auctionState.current_price ?? "-"} | Leading:{" "}
               {auctionState.current_leader_team_id === team?.id ? "You" : "Other"}
             </div>
-            <div>Status: {auctionState.status || "IDLE"}</div>
+            <div>
+              Status: {auctionState.status || "IDLE"}
+              {auctionState.last_event ? ` (${auctionState.last_event})` : ""}
+            </div>
             <div style={{ marginTop: 8 }}>
               <input
                 type="number"
@@ -193,9 +207,9 @@ function App() {
 
           <h4 style={{ marginTop: 12 }}>Recent Bids</h4>
           <ul>
-            {bids.map((b, idx) => (
-              <li key={idx}>
-                Team {b.team_id} bid {b.amount}
+            {bids.map((b) => (
+              <li key={b.id}>
+                {b.team_name || b.team_id} bid {b.amount} on {b.player_name || b.player_id}
               </li>
             ))}
             {bids.length === 0 && <li>No bids yet</li>}

@@ -76,17 +76,23 @@ def create_app() -> FastAPI:
 
     @app.get("/teams/me")
     def teams_me(current: Team = Depends(get_current_team), db: Session = Depends(get_db)):
-        purchases = db.execute(
-            select(Purchase, Player)
-            .join(Player, Player.id == Purchase.player_id)
-            .where(Purchase.team_id == current.id)
+        rows = (
+            db.execute(
+                select(Purchase, Player)
+                .join(Player, Player.id == Purchase.player_id)
+                .where(Purchase.team_id == current.id)
+            )
         ).all()
-        spent = sum(p.price for p in purchases)
+        spent = sum(row.Purchase.price for row in rows)
         counts = {}
         squad = []
-        for purchase, player in purchases:
+        for row in rows:
+            purchase = row.Purchase
+            player = row.Player
             counts[purchase.category.value] = counts.get(purchase.category.value, 0) + 1
-            squad.append({"id": player.id, "name": player.name, "category": player.category.value, "price": purchase.price})
+            squad.append(
+                {"id": player.id, "name": player.name, "category": player.category.value, "price": purchase.price}
+            )
         return {
             "id": current.id,
             "name": current.name,
@@ -100,7 +106,7 @@ def create_app() -> FastAPI:
 
     @app.get("/teams/summary")
     def teams_summary(admin: Team = Depends(require_admin), db: Session = Depends(get_db)):
-        teams = db.execute(select(Team)).scalars().all()
+        teams = db.execute(select(Team).where(Team.is_admin == False)).scalars().all()  # noqa: E712
         out = []
         for t in teams:
             purchases = db.execute(select(Purchase).where(Purchase.team_id == t.id)).scalars().all()
@@ -125,6 +131,11 @@ def create_app() -> FastAPI:
 
     @app.get("/players")
     def list_players(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        players = db.execute(select(Player)).scalars().all()
+        return [serialize_player(p) for p in players]
+
+    @app.get("/players/public")
+    def list_players_public(db: Session = Depends(get_db)):
         players = db.execute(select(Player)).scalars().all()
         return [serialize_player(p) for p in players]
 
@@ -210,6 +221,7 @@ def create_app() -> FastAPI:
         state.current_price = player.base_price
         state.status = AuctionStatus.LIVE
         state.current_leader_team_id = None
+        state.last_event = "PLAYER_STARTED"
         db.add(state)
         db.commit()
         broadcast_state()
@@ -262,6 +274,7 @@ def create_app() -> FastAPI:
                 player.status = PlayerStatus.DISTRIBUTED_PENDING
             event = "PLAYER_UNSOLD"
         state.status = AuctionStatus.PAUSED
+        state.last_event = event
         db.commit()
         broadcast_state(event)
         return {"status": "closed", "event": event}
@@ -298,12 +311,14 @@ def create_app() -> FastAPI:
             state.current_price = next_player.base_price
             state.current_leader_team_id = None
             state.status = AuctionStatus.LIVE
+            state.last_event = "PLAYER_STARTED"
         else:
             state.current_player_id = None
             state.current_category = None
             state.current_price = None
             state.current_leader_team_id = None
             state.status = AuctionStatus.DONE
+            state.last_event = "ROUND_COMPLETE"
         db.add(state)
         db.commit()
         broadcast_state()
@@ -332,10 +347,40 @@ def create_app() -> FastAPI:
         bid = Bid(team_id=current.id, player_id=player.id, amount=amount)
         state.current_price = amount
         state.current_leader_team_id = current.id
+        state.last_event = "BID_PLACED"
         db.add(bid)
         db.commit()
         broadcast_state("BID_PLACED")
         return {"status": "accepted", "amount": amount}
+
+    @app.get("/auction/bids/recent")
+    def recent_bids(limit: int = 20, db: Session = Depends(get_db)):
+        rows = (
+            db.execute(
+                select(Bid, Team, Player)
+                .join(Team, Team.id == Bid.team_id)
+                .join(Player, Player.id == Bid.player_id)
+                .order_by(Bid.timestamp.desc())
+                .limit(limit)
+            )
+        ).all()
+        out = []
+        for row in rows:
+            bid = row.Bid
+            team = row.Team
+            player = row.Player
+            out.append(
+                {
+                    "id": bid.id,
+                    "team_id": bid.team_id,
+                    "team_name": team.name,
+                    "player_id": bid.player_id,
+                    "player_name": player.name,
+                    "amount": bid.amount,
+                    "timestamp": bid.timestamp.isoformat() if bid.timestamp else None,
+                }
+            )
+        return out
 
     @app.websocket("/ws/auction")
     async def auction_ws(ws: WebSocket):
@@ -387,6 +432,7 @@ def serialize_state(state: AuctionState, session: Session | None = None):
         "current_round": state.current_round,
         "updated_at": state.updated_at.isoformat() if state.updated_at else None,
         "current_player": player_info,
+        "last_event": state.last_event,
     }
 
 

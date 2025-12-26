@@ -83,6 +83,7 @@ class AuctionState(Base):
     status = Column(Enum(AuctionStatus), nullable=False, default=AuctionStatus.IDLE)
     current_price = Column(Integer, nullable=True)
     current_leader_team_id = Column(Integer, ForeignKey("teams.id"), nullable=True)
+    last_event = Column(String(50), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     current_player = relationship("Player")
