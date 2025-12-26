@@ -55,7 +55,7 @@ function App() {
 
   async function fetchPlayers() {
     try {
-      const data = await apiFetch("/players", { token });
+      const data = await apiFetch("/players/public");
       const map = {};
       data.forEach((p) => (map[p.id] = p));
       setPlayersMap(map);
@@ -88,7 +88,9 @@ function App() {
     setTeam(null);
   }
 
-  const currentPlayer = auctionState.current_player_id ? playersMap[auctionState.current_player_id] : null;
+  const currentPlayer =
+    auctionState.current_player ||
+    (auctionState.current_player_id ? playersMap[auctionState.current_player_id] : null);
   const minIncrement = useMemo(() => {
     if (!currentPlayer || auctionState.current_price == null) return 0;
     if (currentPlayer.category === "A") {

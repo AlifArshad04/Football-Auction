@@ -72,7 +72,7 @@ def create_app() -> FastAPI:
     @app.get("/auction/state")
     def auction_state(db: Session = Depends(get_db)):
         state = db.get(AuctionState, 1)
-        return serialize_state(state)
+        return serialize_state(state, db)
 
     @app.get("/teams/me")
     def teams_me(current: Team = Depends(get_current_team), db: Session = Depends(get_db)):
@@ -125,6 +125,11 @@ def create_app() -> FastAPI:
 
     @app.get("/players")
     def list_players(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        players = db.execute(select(Player)).scalars().all()
+        return [serialize_player(p) for p in players]
+
+    @app.get("/players/public")
+    def list_players_public(db: Session = Depends(get_db)):
         players = db.execute(select(Player)).scalars().all()
         return [serialize_player(p) for p in players]
 
@@ -208,7 +213,7 @@ def create_app() -> FastAPI:
         db.add(state)
         db.commit()
         broadcast_state()
-        return serialize_state(state)
+        return serialize_state(state, db)
 
     @app.post("/auction/admin/pause")
     def pause(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
@@ -218,7 +223,7 @@ def create_app() -> FastAPI:
         state.status = AuctionStatus.PAUSED
         db.commit()
         broadcast_state()
-        return serialize_state(state)
+        return serialize_state(state, db)
 
     @app.post("/auction/admin/resume")
     def resume(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
@@ -228,7 +233,7 @@ def create_app() -> FastAPI:
         state.status = AuctionStatus.LIVE
         db.commit()
         broadcast_state()
-        return serialize_state(state)
+        return serialize_state(state, db)
 
     @app.post("/auction/admin/close_player")
     def close_player(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
@@ -302,7 +307,7 @@ def create_app() -> FastAPI:
         db.add(state)
         db.commit()
         broadcast_state()
-        return serialize_state(state)
+        return serialize_state(state, db)
 
     @app.post("/auction/bid")
     def place_bid(payload: Dict, current: Team = Depends(get_current_team), db: Session = Depends(get_db)):
@@ -315,7 +320,11 @@ def create_app() -> FastAPI:
         # hydrate purchases for rule checks
         current.purchases = db.execute(select(Purchase).where(Purchase.team_id == current.id)).scalars().all()
         errors = []  # type: List[RuleError]
-        errors += check_bid_increment(rules, player.category, state.current_price, amount)
+        if state.current_leader_team_id:
+            errors += check_bid_increment(rules, player.category, state.current_price, amount)
+        else:
+            if amount < (state.current_price or 0):
+                errors.append(RuleError("MIN_BASE", "Bid must be at least current price", {"min": state.current_price}))
         errors += check_purse_cap(rules, current, amount)
         errors += check_category_spend(rules, current, player.category, amount)
         if errors:
@@ -361,9 +370,14 @@ def broadcast_state(event: str = "AUCTION_STATE_UPDATED"):
     anyio.from_thread.run(_broadcast)
 
 
-def serialize_state(state: AuctionState):
+def serialize_state(state: AuctionState, session: Session | None = None):
     if not state:
         return {}
+    player_info = None
+    if session and state.current_player_id:
+        player = session.get(Player, state.current_player_id)
+        if player:
+            player_info = serialize_player(player)
     return {
         "status": state.status.value if state.status else None,
         "current_player_id": state.current_player_id,
@@ -372,13 +386,14 @@ def serialize_state(state: AuctionState):
         "current_leader_team_id": state.current_leader_team_id,
         "current_round": state.current_round,
         "updated_at": state.updated_at.isoformat() if state.updated_at else None,
+        "current_player": player_info,
     }
 
 
 def serialize_state_cached():
     global _cached_state
     with session_scope() as session:
-        _cached_state = serialize_state(session.get(AuctionState, 1))
+        _cached_state = serialize_state(session.get(AuctionState, 1), session)
         return _cached_state
 
 
