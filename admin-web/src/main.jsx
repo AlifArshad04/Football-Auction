@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { apiFetch, connectSocket } from "./api";
 
-const tabs = ["Dashboard", "Players", "Rounds"];
+const tabs = ["Dashboard", "Players", "Rounds", "Settings"];
 
 function App() {
   const accent = "#f97316"; // orange
@@ -152,6 +152,17 @@ function App() {
         )}
         {tab === "Players" && <Players token={token} players={players} refresh={fetchPlayers} />}
         {tab === "Rounds" && <Rounds players={players} />}
+        {tab === "Settings" && (
+          <Settings
+            token={token}
+            accent={accent}
+            onChange={() => {
+              fetchPlayers();
+              fetchTeamsSummary();
+              fetchState();
+            }}
+          />
+        )}
       </div>
     </div>
   );
@@ -160,6 +171,7 @@ function App() {
 function Dashboard({ token, auctionState, players, teamsSummary, accent, onRefresh }) {
   const [playerIdInput, setPlayerIdInput] = useState("");
   const [message, setMessage] = useState("");
+  const [recentBids, setRecentBids] = useState([]);
 
   const currentPlayer = useMemo(
     () => players.find((p) => p.id === auctionState.current_player_id),
@@ -170,11 +182,26 @@ function Dashboard({ token, auctionState, players, teamsSummary, accent, onRefre
     setMessage("");
     try {
       await apiFetch(path, { method: "POST", body, token });
+      loadRecentBids();
       onRefresh();
     } catch (e) {
       setMessage(e.message);
     }
   }
+
+  async function loadRecentBids() {
+    try {
+      const data = await apiFetch("/auction/bids/recent", { token });
+      setRecentBids(data);
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  useEffect(() => {
+    loadRecentBids();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div>
@@ -191,6 +218,17 @@ function Dashboard({ token, auctionState, players, teamsSummary, accent, onRefre
         <div>
           Leader Team: {auctionState.current_leader_team_name || auctionState.current_leader_team_id || "-"}
         </div>
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <h4>Recent Bids</h4>
+        <ul style={{ border: "1px solid #eee", padding: 8, borderRadius: 6, background: "#fff" }}>
+          {recentBids.map((b) => (
+            <li key={b.id}>
+              {b.team_name || b.team_id} bid {b.amount} on {b.player_name || b.player_id}
+            </li>
+          ))}
+          {recentBids.length === 0 && <li>No bids yet</li>}
+        </ul>
       </div>
       <div style={{ marginBottom: 8 }}>
         <input
@@ -254,8 +292,6 @@ function Dashboard({ token, auctionState, players, teamsSummary, accent, onRefre
           ))}
         </tbody>
       </table>
-      <h3 style={{ marginTop: 16 }}>Admin Tools</h3>
-      <AdminTools token={token} />
     </div>
   );
 }
@@ -380,6 +416,178 @@ function Rounds({ players }) {
           {unsold.length === 0 && <li>None</li>}
         </ul>
       </div>
+    </div>
+  );
+}
+
+function Settings({ token, accent, onChange }) {
+  const [basePrices, setBasePrices] = useState({ A: 10000, B: 5000, C: 3000 });
+  const [csvFile, setCsvFile] = useState(null);
+  const [teamName, setTeamName] = useState("");
+  const [teamPassword, setTeamPassword] = useState("");
+  const [purseTotal, setPurseTotal] = useState(120000);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  useEffect(() => {
+    loadBasePrices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function loadBasePrices() {
+    try {
+      const data = await apiFetch("/admin/base_prices", { token });
+      setBasePrices({ ...basePrices, ...data });
+    } catch (e) {
+      console.error(e);
+    }
+  }
+
+  async function saveBasePrice(cat) {
+    try {
+      await apiFetch("/admin/base_prices", {
+        method: "POST",
+        body: { category: cat, base_price: Number(basePrices[cat]) },
+        token,
+      });
+      setStatusMsg(`Updated base price for ${cat}`);
+      onChange();
+    } catch (e) {
+      setStatusMsg(e.message);
+    }
+  }
+
+  async function resetAuction() {
+    try {
+      await apiFetch("/admin/reset_auction", { method: "POST", token });
+      setStatusMsg("Auction reset");
+      onChange();
+    } catch (e) {
+      setStatusMsg(e.message);
+    }
+  }
+
+  async function resetTeams() {
+    try {
+      await apiFetch("/admin/reset_teams", { method: "POST", token });
+      setStatusMsg("Teams reset");
+      onChange();
+    } catch (e) {
+      setStatusMsg(e.message);
+    }
+  }
+
+  async function resetPlayers() {
+    try {
+      await apiFetch("/admin/reset_players", { method: "POST", token });
+      setStatusMsg("Players reset to AVAILABLE");
+      onChange();
+    } catch (e) {
+      setStatusMsg(e.message);
+    }
+  }
+
+  async function importCsv() {
+    if (!csvFile) {
+      setStatusMsg("Select a CSV file first");
+      return;
+    }
+    const formData = new FormData();
+    formData.append("file", csvFile);
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_BASE}/admin/import_players_csv`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.detail || "Import failed");
+      setStatusMsg(`Imported ${data.created} players`);
+      onChange();
+    } catch (e) {
+      setStatusMsg(e.message);
+    }
+  }
+
+  async function saveTeam() {
+    try {
+      await apiFetch("/admin/teams", {
+        method: "POST",
+        body: { name: teamName, password: teamPassword, purse_total: Number(purseTotal) },
+        token,
+      });
+      setStatusMsg("Team saved");
+      onChange();
+    } catch (e) {
+      setStatusMsg(e.message);
+    }
+  }
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div style={{ display: "flex", gap: 12 }}>
+        {["A", "B", "C"].map((cat) => (
+          <div key={cat} style={{ border: "1px solid #ddd", padding: 12, borderRadius: 6, flex: 1 }}>
+            <h4 style={{ color: accent }}>Category {cat}</h4>
+            <label>
+              Base Price
+              <input
+                type="number"
+                value={basePrices[cat] ?? ""}
+                onChange={(e) => setBasePrices({ ...basePrices, [cat]: Number(e.target.value) })}
+                style={{ width: "100%", marginTop: 4 }}
+              />
+            </label>
+            <button onClick={() => saveBasePrice(cat)} style={{ marginTop: 8 }}>
+              Save Base Price
+            </button>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", gap: 12 }}>
+        <div style={{ border: "1px solid #ddd", padding: 12, borderRadius: 6, flex: 1 }}>
+          <h4 style={{ color: accent }}>Import Players (CSV)</h4>
+          <input type="file" accept=".csv" onChange={(e) => setCsvFile(e.target.files?.[0] || null)} />
+          <p style={{ fontSize: 12 }}>CSV columns: name,category,base_price</p>
+          <button onClick={importCsv} style={{ marginTop: 8 }}>
+            Import
+          </button>
+        </div>
+        <div style={{ border: "1px solid #ddd", padding: 12, borderRadius: 6, flex: 1 }}>
+          <h4 style={{ color: accent }}>Manage Team</h4>
+          <input
+            placeholder="Team name"
+            value={teamName}
+            onChange={(e) => setTeamName(e.target.value)}
+            style={{ width: "100%", marginBottom: 6 }}
+          />
+          <input
+            placeholder="Password"
+            value={teamPassword}
+            onChange={(e) => setTeamPassword(e.target.value)}
+            style={{ width: "100%", marginBottom: 6 }}
+          />
+          <input
+            type="number"
+            placeholder="Purse total"
+            value={purseTotal}
+            onChange={(e) => setPurseTotal(e.target.value)}
+            style={{ width: "100%", marginBottom: 6 }}
+          />
+          <button onClick={saveTeam}>Save Team</button>
+        </div>
+        <div style={{ border: "1px solid #ddd", padding: 12, borderRadius: 6, flex: 1 }}>
+          <h4 style={{ color: accent }}>Reset</h4>
+          <button onClick={resetAuction}>Reset Auction (keep teams)</button>
+          <button onClick={resetTeams} style={{ marginTop: 8 }}>
+            Reset Teams
+          </button>
+          <button onClick={resetPlayers} style={{ marginTop: 8 }}>
+            Reset Players (status to AVAILABLE)
+          </button>
+        </div>
+      </div>
+      {statusMsg && <div style={{ color: accent }}>{statusMsg}</div>}
     </div>
   );
 }

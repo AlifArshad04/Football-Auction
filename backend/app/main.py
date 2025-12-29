@@ -1,6 +1,9 @@
 from typing import Dict, List
 
-from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Response
+import csv
+import io
+
+from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Response, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, text, delete
@@ -217,15 +220,27 @@ def create_app() -> FastAPI:
         return {"status": "deleted"}
 
     @app.post("/admin/reset")
-    def reset_all(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+    def reset_auction(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
         db.execute(delete(Bid))
         db.execute(delete(Purchase))
         db.execute(delete(AuctionState))
-        db.execute(delete(AuctionSettings))
-        db.execute(delete(Player))
+        # reset player statuses to AVAILABLE
+        db.execute(text("UPDATE players SET status='AVAILABLE'"))
+        db.commit()
+        broadcast_state("RESET")
+        return {"status": "auction_reset"}
+
+    @app.post("/admin/reset_teams")
+    def reset_teams(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
         db.execute(delete(Team).where(Team.is_admin == False))  # noqa: E712
         db.commit()
-        return {"status": "reset"}
+        return {"status": "teams_reset"}
+
+    @app.post("/admin/reset_players")
+    def reset_players(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        db.execute(text("UPDATE players SET status='AVAILABLE'"))
+        db.commit()
+        return {"status": "players_reset"}
 
     @app.post("/admin/import_players")
     def import_players(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
@@ -242,6 +257,54 @@ def create_app() -> FastAPI:
             created.append(p)
         db.commit()
         return {"created": len(created)}
+
+    @app.post("/admin/import_players_csv")
+    async def import_players_csv(file: UploadFile = File(...), db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        content = await file.read()
+        text_stream = io.StringIO(content.decode("utf-8"))
+        reader = csv.reader(text_stream)
+        created = 0
+        for row in reader:
+            if not row or len(row) < 3:
+                continue
+            # Skip header row if present
+            if row[0].lower().startswith("name") and row[1].lower().startswith("cat"):
+                continue
+            try:
+                name, category, base_price = row[0].strip(), row[1].strip(), int(row[2])
+            except Exception:
+                continue
+            db.add(
+                Player(
+                    name=name,
+                    category=PlayerCategory(category),
+                    base_price=base_price,
+                    status=PlayerStatus.AVAILABLE,
+                )
+            )
+            created += 1
+        db.commit()
+        return {"created": created}
+
+    @app.get("/admin/base_prices")
+    def base_prices(db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        rows = db.execute(
+            text(
+                "SELECT category, MIN(base_price) as base_price FROM players GROUP BY category"
+            )
+        ).all()
+        return {row.category: row.base_price for row in rows}
+
+    @app.post("/admin/base_prices")
+    def set_base_price(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
+        category = payload["category"]
+        base_price = int(payload["base_price"])
+        db.execute(
+            text("UPDATE players SET base_price = :bp WHERE category = :cat"),
+            {"bp": base_price, "cat": category},
+        )
+        db.commit()
+        return {"status": "updated", "category": category, "base_price": base_price}
 
     @app.post("/admin/teams")
     def create_or_update_team(payload: Dict, db: Session = Depends(get_db), admin: Team = Depends(require_admin)):
